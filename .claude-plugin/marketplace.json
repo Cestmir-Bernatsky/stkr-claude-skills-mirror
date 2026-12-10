@@ -1,0 +1,13 @@
+{
+  "name": "stkr-marketplace",
+  "owner": {
+    "name": "STKR"
+  },
+  "plugins": [
+    {
+      "name": "stkr-skills",
+      "description": "Sdílené týmové skilly",
+      "source": "./plugins/stkr-skills"
+    }
+  ]
+}
