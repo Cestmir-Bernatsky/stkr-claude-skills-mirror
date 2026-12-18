@@ -1,0 +1,69 @@
+name: Fetch main from Gitea (SSH)
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch main from Gitea over SSH and push to GitHub
+        env:
+          GITEA_SSH_URL: ${{ secrets.GITEA_SSH_URL }}
+          GITEA_DEPLOY_KEY: ${{ secrets.GITEA_DEPLOY_KEY }}
+          GITEA_SSH_HOST: ${{ secrets.GITEA_SSH_HOST }}
+          GITEA_SSH_PORT: ${{ secrets.GITEA_SSH_PORT }}
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          : "${GITEA_SSH_URL:?Chybí secret GITEA_SSH_URL}"
+          : "${GITEA_DEPLOY_KEY:?Chybí secret GITEA_DEPLOY_KEY}"
+          : "${GITEA_SSH_HOST:?Chybí secret GITEA_SSH_HOST}"
+          : "${GH_PUSH_TOKEN:?Chybí secret GH_PUSH_TOKEN}"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$GITEA_DEPLOY_KEY" > ~/.ssh/gitea_deploy_key
+          chmod 600 ~/.ssh/gitea_deploy_key
+
+          SSH_PORT="${GITEA_SSH_PORT:-22}"
+          ssh-keyscan -p "$SSH_PORT" "$GITEA_SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 644 ~/.ssh/known_hosts
+
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/gitea_deploy_key -p ${SSH_PORT} -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.ssh/known_hosts"
+
+          if git remote get-url gitea >/dev/null 2>&1; then
+            git remote set-url gitea "$GITEA_SSH_URL"
+          else
+            git remote add gitea "$GITEA_SSH_URL"
+          fi
+
+          # Čte pouze větev main a případné nové tagy (nic nemaže ani nemění)
+          git fetch gitea \
+            "+refs/heads/main:refs/remotes/gitea/main" \
+            "+refs/tags/*:refs/remotes/gitea/tags/*"
+
+          # Pushne pouze main na GitHub (srovná historii s Gitea, bez mazání jiných větví)
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf '%s' "x-access-token:${GH_PUSH_TOKEN}" | base64 -w0)" \
+            push --force-with-lease \
+            "https://github.com/${TARGET_REPO}.git" \
+            "refs/remotes/gitea/main:refs/heads/main"
+
+          # Pushne nové tagy (bez přepisování existujících)
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf '%s' "x-access-token:${GH_PUSH_TOKEN}" | base64 -w0)" \
+            push "https://github.com/${TARGET_REPO}.git" \
+            "refs/remotes/gitea/tags/*:refs/tags/*" || true
