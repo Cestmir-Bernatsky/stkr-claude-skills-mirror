@@ -52,18 +52,21 @@ jobs:
             git remote add gitea "$GITEA_SSH_URL"
           fi
 
-          # Čte pouze větev main a případné nové tagy (nic nemaže ani nemění)
+          # Čte pouze větev main a tagy z Gitea
           git fetch gitea \
             "+refs/heads/main:refs/remotes/gitea/main" \
             "+refs/tags/*:refs/remotes/gitea/tags/*"
 
-          # Pushne pouze main na GitHub (srovná historii s Gitea, bez mazání jiných větví)
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf '%s' "x-access-token:${GH_PUSH_TOKEN}" | base64 -w0)" \
-            push --force-with-lease \
+          AUTH_HEADER="AUTHORIZATION: basic $(printf '%s' "x-access-token:${GH_PUSH_TOKEN}" | base64 -w0)"
+
+          # Přepíše větev main na GitHubu 1:1 podle Gitea
+          git -c http.https://github.com/.extraheader="${AUTH_HEADER}" \
+            push --force \
             "https://github.com/${TARGET_REPO}.git" \
             "refs/remotes/gitea/main:refs/heads/main"
 
-          # Pushne nové tagy (bez přepisování existujících)
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf '%s' "x-access-token:${GH_PUSH_TOKEN}" | base64 -w0)" \
-            push "https://github.com/${TARGET_REPO}.git" \
+          # Synchronizuje tagy podle Gitea (bez mazání starých tagů na GitHubu)
+          git -c http.https://github.com/.extraheader="${AUTH_HEADER}" \
+            push --force \
+            "https://github.com/${TARGET_REPO}.git" \
             "refs/remotes/gitea/tags/*:refs/tags/*" || true
